@@ -4,6 +4,7 @@ import {
   useEffect,
   useCallback,
   useId,
+  useRef,
   cloneElement,
   type ReactElement,
   type FormEvent,
@@ -16,6 +17,7 @@ import {
   LayoutDashboard,
   Utensils,
   TrendingUp,
+  TrendingDown,
   Settings,
   Plus,
   ChevronLeft,
@@ -44,7 +46,7 @@ import {
   Bell,
   Info,
 } from "lucide-react";
-import { foods as starterFoods } from "@/lib/foods";
+import { foods as starterFoods, snackIdeas } from "@/lib/foods";
 import {
   today,
   latin,
@@ -52,9 +54,12 @@ import {
   estimates,
   bmiLabel,
   nutrients,
+  entryNutrients,
+  foodEntry,
   meals,
   profileSchema,
   foodSchema,
+  savedMealSchema,
   type Profile,
   type Entry,
   type EntryInput,
@@ -91,6 +96,8 @@ type Data = {
   savedMeals: SavedMeal[];
 };
 type Tab = "dashboard" | "diary" | "progress" | "settings";
+type MealDraft = Omit<SavedMeal, "id"> & { id?: string };
+const weightGoalLabels = { gain: "افزایش وزن", lose: "کاهش وزن" };
 function Spinner() {
   return <LoaderCircle className="spin" size={20} />;
 }
@@ -228,8 +235,8 @@ function Auth({ onDone }: { onDone: () => void }) {
           شروع می‌شود.
         </h1>
         <p>
-          با غذای آشنا، هدفی روشن و قدم‌هایی که از پس‌شان برمی‌آیی؛ مسیر افزایش
-          وزن را با هم پیش می‌بریم.
+          با غذاهای آشنا و ثبت وزن، قدم‌به‌قدم به هدف افزایش یا کاهش وزنت نزدیک
+          شو.
         </p>
         <div className="welcome-art">
           <div className="plate">
@@ -341,6 +348,7 @@ const defaultProfile: Profile = {
   age: 25,
   sex: "male",
   activity: "1.2",
+  weightGoal: "gain",
   targetWeight: 60,
   calorieGoal: 2400,
   preferences: "",
@@ -348,30 +356,52 @@ const defaultProfile: Profile = {
   reminderTime: "20:00",
   safetyAcknowledged: true,
 };
+type ProfileFormValues = Omit<
+  Profile,
+  "weight" | "height" | "age" | "targetWeight" | "calorieGoal"
+> &
+  Record<
+    "weight" | "height" | "age" | "targetWeight" | "calorieGoal",
+    number | string
+  >;
 function ProfileForm({
   initial,
+  latestWeight,
   onSave,
   busy,
   onLogout,
 }: {
   initial: Profile | null;
+  latestWeight?: number;
   onSave: (p: Profile) => Promise<void>;
   busy: boolean;
   onLogout?: () => void;
 }) {
-  const [p, setP] = useState<Profile>(initial ?? defaultProfile),
+  const [p, setP] = useState<ProfileFormValues>(initial ?? defaultProfile),
     [error, setError] = useState(""),
     [ack, setAck] = useState(!!initial),
     [risk, setRisk] = useState(false),
     [auto, setAuto] = useState(!initial);
-  const update = (k: keyof Profile, v: unknown) =>
-    setP((prev) => ({ ...prev, [k]: v }));
-  const est = estimates(p);
+  const update = <K extends keyof ProfileFormValues>(
+    k: K,
+    v: ProfileFormValues[K],
+  ) => setP((prev) => ({ ...prev, [k]: v }));
+  const losing = p.weightGoal === "lose";
+  const weight = latestWeight ?? Number(p.weight);
+  const height = Number(p.height),
+    age = Number(p.age),
+    targetWeight = Number(p.targetWeight);
+  const est = estimates({ ...p, weight, height, age, targetWeight });
   const validEst =
     Number.isFinite(est.goal) &&
-    p.weight >= 25 &&
-    p.height >= 100 &&
-    p.age >= 18;
+    weight >= 25 &&
+    weight <= 300 &&
+    height >= 100 &&
+    height <= 250 &&
+    age >= 18 &&
+    age <= 100;
+  const canUseEstimate = validEst && est.goal >= 1000 && est.goal <= 6000;
+  const calorieGoal = auto ? (canUseEstimate ? est.goal : "") : p.calorieGoal;
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!ack) {
@@ -384,12 +414,24 @@ function ProfileForm({
     }
     const parsed = profileSchema.safeParse({
       ...p,
-      calorieGoal: auto && validEst ? est.goal : p.calorieGoal,
+      calorieGoal,
     });
     if (!parsed.success) {
       setError(
-        "مقادیر را بررسی کنید: سن ۱۸–۱۰۰، وزن ۲۵–۳۰۰، قد ۱۰۰–۲۵۰ و هدف کالری ۱۰۰۰–۶۰۰۰.",
+        parsed.error.issues.find(
+          (issue) =>
+            issue.code === "custom" && issue.path[0] === "targetWeight",
+        )?.message ??
+          "مقادیر را بررسی کنید: سن ۱۸–۱۰۰، وزن ۲۵–۳۰۰، قد ۱۰۰–۲۵۰ و هدف کالری ۱۰۰۰–۶۰۰۰.",
       );
+      return;
+    }
+    if (
+      losing &&
+      targetWeight >= weight &&
+      (initial?.weightGoal !== "lose" || initial.targetWeight !== targetWeight)
+    ) {
+      setError("برای کاهش وزن، وزن هدف را کمتر از وزن فعلی وارد کن.");
       return;
     }
     setError("");
@@ -409,21 +451,21 @@ function ProfileForm({
         <Field label="سن (سال)">
           <NumInput
             value={p.age || ""}
-            onChange={(v) => update("age", Number(v))}
+            onChange={(v) => update("age", v)}
             required
           />
         </Field>
-        <Field label="وزن فعلی (کیلوگرم)">
+        <Field label={initial ? "وزن شروع (کیلوگرم)" : "وزن فعلی (کیلوگرم)"}>
           <NumInput
             value={p.weight || ""}
-            onChange={(v) => update("weight", Number(v))}
+            onChange={(v) => update("weight", v)}
             required
           />
         </Field>
         <Field label="قد (سانتی‌متر)">
           <NumInput
             value={p.height || ""}
-            onChange={(v) => update("height", Number(v))}
+            onChange={(v) => update("height", v)}
             required
           />
         </Field>
@@ -431,7 +473,10 @@ function ProfileForm({
           label="جنس در معادلهٔ انرژی"
           hint="فقط برای تخمین سوخت‌وساز استفاده می‌شود."
         >
-          <select value={p.sex} onChange={(e) => update("sex", e.target.value)}>
+          <select
+            value={p.sex}
+            onChange={(e) => update("sex", e.target.value as Profile["sex"])}
+          >
             <option value="female">زن</option>
             <option value="male">مرد</option>
           </select>
@@ -439,7 +484,9 @@ function ProfileForm({
         <Field label="سطح فعالیت">
           <select
             value={p.activity}
-            onChange={(e) => update("activity", e.target.value)}
+            onChange={(e) =>
+              update("activity", e.target.value as Profile["activity"])
+            }
           >
             <option value="1.2">کم‌تحرک؛ بیشتر نشسته</option>
             <option value="1.375">سبک؛ ورزش ۱–۳ روز در هفته</option>
@@ -447,19 +494,32 @@ function ProfileForm({
             <option value="1.725">زیاد؛ ورزش ۶–۷ روز</option>
           </select>
         </Field>
+        <Field label="هدف وزنی">
+          <select
+            value={p.weightGoal}
+            onChange={(e) => {
+              update("weightGoal", e.target.value as Profile["weightGoal"]);
+              setAuto(true);
+              setError("");
+            }}
+          >
+            <option value="gain">{weightGoalLabels.gain}</option>
+            <option value="lose">{weightGoalLabels.lose}</option>
+          </select>
+        </Field>
         <Field label="وزن هدف (کیلوگرم)">
           <NumInput
             value={p.targetWeight || ""}
-            onChange={(v) => update("targetWeight", Number(v))}
+            onChange={(v) => update("targetWeight", v)}
             required
           />
         </Field>
         <Field label="هدف روزانه (کیلوکالری)">
           <NumInput
-            value={auto && validEst ? est.goal : p.calorieGoal || ""}
+            value={calorieGoal}
             onChange={(v) => {
               setAuto(false);
-              update("calorieGoal", Number(v));
+              update("calorieGoal", v);
             }}
             required
           />
@@ -473,22 +533,28 @@ function ProfileForm({
           <span>
             نگهدارندهٔ تخمینی: <b>{fa(est.maintenance)}</b> کالری
           </span>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => {
-              setAuto(true);
-              update("calorieGoal", est.goal);
-            }}
-          >
-            استفاده از پیشنهاد {fa(est.goal)} کالری
-          </button>
+          {canUseEstimate && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => {
+                setAuto(true);
+                update("calorieGoal", est.goal);
+              }}
+            >
+              استفاده از پیشنهاد {fa(est.goal)} کالری
+            </button>
+          )}
         </div>
       )}
       <p className="fineprint">
-        برآورد اولیه با معادلهٔ Mifflin–St Jeor و در BMI کمتر از ۲۵، مازاد ۳۰۰
-        کالری است. BMI تشخیص پزشکی نیست. هدف را بر اساس روند چند هفته و نظر
-        متخصص بازبینی کن؛ برای BMI بالاتر، افزایش وزن خودکار پیشنهاد نمی‌شود.
+        برآورد اولیه با معادلهٔ Mifflin–St Jeor محاسبه می‌شود.{" "}
+        {losing
+          ? "برای BMI ۲۵ یا بیشتر، تا رسیدن به وزن هدف، پیشنهاد می‌تواند تا حدود ۳۰۰ کالری کمتر از نیاز روزانه باشد. در BMI پایین‌تر یا پس از رسیدن به هدف، پیشنهاد بر اساس نیاز نگهدارنده است."
+          : "برای BMI کمتر از ۲۵، مازاد ۳۰۰ کالری و در BMI بالاتر، نیاز نگهدارنده پیشنهاد می‌شود."}{" "}
+        {latestWeight !== undefined &&
+          "برآورد کالری بر اساس آخرین وزن ثبت‌شده است. "}
+        هدف را با توجه به روند چند هفته و نظر متخصص بازبینی کن.
       </p>
       <Field
         label="ترجیحات غذایی و حساسیت‌ها"
@@ -578,8 +644,7 @@ export default function App() {
     [mobileMenu, setMobileMenu] = useState(false),
     [deleteOpen, setDeleteOpen] = useState(false),
     [confirmText, setConfirmText] = useState(""),
-    [saveMealOpen, setSaveMealOpen] = useState(false),
-    [mealName, setMealName] = useState("");
+    [mealDraft, setMealDraft] = useState<MealDraft | null>(null);
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [tab]);
@@ -714,21 +779,40 @@ export default function App() {
       </main>
     );
   const profile = data.profile,
+    losing = profile.weightGoal === "lose",
+    TrendIcon = losing ? TrendingDown : TrendingUp,
     est = estimates(profile),
     entries = data.entries.filter((e) => e.date === date),
     calories = entries.reduce((n, e) => n + e.calories, 0),
     protein = entries.reduce((n, e) => n + e.protein, 0),
     remaining = Math.max(0, profile.calorieGoal - calories),
+    overGoal = calories - profile.calorieGoal,
     pct = Math.min(100, (calories / profile.calorieGoal) * 100),
     allFoods = [...starterFoods, ...data.foods],
     weights = [...data.weights].sort((a, b) => a.date.localeCompare(b.date)),
-    currentWeight = weights.at(-1)?.weight ?? profile.weight;
+    latestWeight = weights.at(-1)?.weight,
+    currentWeight = latestWeight ?? profile.weight,
+    weightToLose = Math.round((currentWeight - profile.targetWeight) * 10) / 10;
   const nav: [Tab, string, typeof Sprout][] = [
     ["dashboard", "نمای کلی", LayoutDashboard],
     ["diary", "دفتر غذا", Utensils],
-    ["progress", "روند پیشرفت", TrendingUp],
+    ["progress", "روند پیشرفت", TrendIcon],
     ["settings", "تنظیمات", Settings],
   ];
+  const foodPicker = {
+    date,
+    foods: allFoods,
+    favorites: data.favorites,
+    recent: data.entries,
+    busy,
+    onFood: (f: unknown) => mutate("food", f, "غذای شخصی ذخیره شد"),
+    onFavorite: (foodId: string, enabled: boolean) =>
+      mutate(
+        "favorite",
+        { foodId, enabled },
+        enabled ? "به علاقه‌مندی‌ها اضافه شد" : "از علاقه‌مندی‌ها حذف شد",
+      ),
+  } satisfies FoodPickerProps;
   async function repeatYesterday() {
     const prev = data!.entries.filter((e) => e.date === moveDate(date, -1));
     if (!prev.length) {
@@ -852,7 +936,7 @@ export default function App() {
                   : tab === "diary"
                     ? "هر لقمه، یک قدم رو به جلو"
                     : tab === "progress"
-                      ? "رشدت را در طول زمان ببین"
+                      ? "روند وزنت را در طول زمان ببین"
                       : "این مسیر، مخصوص توست"}
                 <span className="heading-leaf">
                   {tab === "dashboard" ? " 🌱" : ""}
@@ -934,10 +1018,12 @@ export default function App() {
                           <span className="mini-icon peach">
                             <Flame size={19} />
                           </span>{" "}
-                          انرژی امروز
+                          {date === today() ? "انرژی امروز" : "انرژی این روز"}
                         </h2>
                         <span className="badge">
-                          {date === today() ? "هدف روزانه" : "گزارش روز"}
+                          {date === today()
+                            ? weightGoalLabels[profile.weightGoal]
+                            : "گزارش روز"}
                         </span>
                       </div>
                       <div className="energy-body">
@@ -960,24 +1046,35 @@ export default function App() {
                           <h3>
                             {remaining
                               ? `${fa(remaining)} کالری`
-                              : "هدف امروزت کامل شد"}
+                              : losing && overGoal > 0
+                                ? `${fa(overGoal)} کالری`
+                                : "هدف روزانه‌ات کامل شد"}
                             <small>
                               {remaining
                                 ? "تا رسیدن به هدفت باقی مانده"
-                                : "هر قدمت ارزشمند است"}
+                                : losing && overGoal > 0
+                                  ? "بیشتر از هدف روزانه"
+                                  : "هر قدمت ارزشمند است"}
                             </small>
                           </h3>
                           <div className="legend">
-                            <span className="green-dot" /> {fa(Math.round(pct))}
+                            <span className="green-dot" />{" "}
+                            {fa(
+                              Math.round(
+                                losing
+                                  ? (calories / profile.calorieGoal) * 100
+                                  : pct,
+                              ),
+                            )}
                             ٪ از هدف روزانه
                           </div>
                         </div>
                       </div>
                       <div className="energy-footer">
                         <Sprout size={17} />
-                        {remaining
+                        {remaining && !losing
                           ? "لازم نیست یک‌باره بخوری؛ یک میان‌وعده هم یک قدم است."
-                          : "به نشانه‌های گرسنگی و سیری بدنت هم توجه کن."}
+                          : "به نشانه‌های گرسنگی و سیری بدنت توجه کن."}
                       </div>
                     </section>
                     <div className="stat-stack">
@@ -986,7 +1083,11 @@ export default function App() {
                           <Egg size={21} />
                         </span>
                         <div>
-                          <span>پروتئین امروز</span>
+                          <span>
+                            {date === today()
+                              ? "پروتئین امروز"
+                              : "پروتئین این روز"}
+                          </span>
                           <h3>
                             {fa(protein, 1)} <small>گرم</small>
                           </h3>
@@ -1002,7 +1103,7 @@ export default function App() {
                       </section>
                       <section className="card stat-card">
                         <span className="mini-icon yellow">
-                          <TrendingUp size={21} />
+                          <TrendIcon size={21} />
                         </span>
                         <div>
                           <span>آخرین وزن ثبت‌شده</span>
@@ -1022,9 +1123,15 @@ export default function App() {
                   </div>
                   <div className="section-title">
                     <div>
-                      <h2>یک لقمه نزدیک‌تر به هدفت</h2>
+                      <h2>
+                        {losing
+                          ? "پیشنهاد میان‌وعدهٔ سبک"
+                          : "یک لقمه نزدیک‌تر به هدفت"}
+                      </h2>
                       <p>
-                        ایده‌های ساده، برای وقتی که کمی انرژی بیشتر می‌خواهی.
+                        {losing
+                          ? "ترکیب‌های ساده برای وقتی که یک میان‌وعدهٔ سبک می‌خواهی."
+                          : "ایده‌های ساده، برای وقتی که کمی انرژی بیشتر می‌خواهی."}
                       </p>
                     </div>
                     <span className="subtle-pill">
@@ -1032,83 +1139,46 @@ export default function App() {
                     </span>
                   </div>
                   <div className="suggestions">
-                    {[
-                      {
-                        title: "یک مشت انرژی",
-                        subtitle: "گردو + خرما",
-                        icon: "🌰",
-                        kcal: 253,
-                        items: [
-                          { id: "starter-8", grams: 30 },
-                          { id: "starter-12", grams: 20 },
-                        ],
-                        color: "nuts",
-                      },
-                      {
-                        title: "یک لیوان حالِ خوب",
-                        subtitle: "شیر پرچرب + موز",
-                        icon: "🥛",
-                        kcal: 252,
-                        items: [
-                          { id: "starter-5", grams: 240 },
-                          { id: "starter-11", grams: 118 },
-                        ],
-                        color: "milk",
-                      },
-                      {
-                        title: "یک عصرانهٔ آشنا",
-                        subtitle: "نان سنگک + پنیر",
-                        icon: "🧀",
-                        kcal: 234,
-                        items: [
-                          { id: "starter-1", grams: 60 },
-                          { id: "starter-7", grams: 30 },
-                        ],
-                        color: "bread",
-                      },
-                    ].map((s) => (
-                      <button
-                        className={`suggestion ${s.color}`}
-                        key={s.title}
-                        disabled={busy}
-                        onClick={async () => {
-                          const items = s.items.map((item) => {
-                            const f = starterFoods.find(
-                              (f) => f.id === item.id,
-                            )!;
-                            return {
-                              date,
-                              meal: "میان‌وعده",
-                              name: f.name,
-                              foodId: f.id,
-                              grams: item.grams,
-                              per100Calories: f.calories,
-                              per100Protein: f.protein,
-                              portionName: f.portionName,
-                              portionGrams: f.portionGrams,
-                              ...nutrients(f, item.grams),
-                            };
-                          });
-                          await mutate(
-                            "repeat",
-                            { date, items },
-                            "میان‌وعده به دفترت اضافه شد",
-                          );
-                        }}
-                      >
-                        <span className="suggestion-illustration">
-                          {s.icon}
-                        </span>
-                        <div>
-                          <strong>{s.title}</strong>
-                          <p>{s.subtitle}</p>
-                          <small>حدود {fa(s.kcal)} کالری</small>
-                        </div>
-                        <span className="suggestion-plus">
-                          <Plus size={17} />
-                        </span>
-                      </button>
-                    ))}
+                    {snackIdeas[profile.weightGoal].map((s) => {
+                      const items = s.items.map(({ food, grams }) =>
+                        foodEntry(food, grams, date, "میان‌وعده"),
+                      );
+                      return (
+                        <button
+                          className={`suggestion ${s.color}`}
+                          key={s.title}
+                          disabled={busy}
+                          onClick={() =>
+                            mutate(
+                              "repeat",
+                              { date, items },
+                              "میان‌وعده به دفترت اضافه شد",
+                            )
+                          }
+                        >
+                          <span className="suggestion-illustration">
+                            {s.icon}
+                          </span>
+                          <div>
+                            <strong>{s.title}</strong>
+                            <p>{s.subtitle}</p>
+                            <small>
+                              حدود{" "}
+                              {fa(
+                                items.reduce(
+                                  (sum, item) => sum + item.calories,
+                                  0,
+                                ),
+                              )}{" "}
+                              کالری
+                            </small>
+                          </div>
+                          <span className="suggestion-plus">
+                            <Plus size={17} />
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                   <p className="suggestion-note">
                     پیشنهادها را با حساسیت‌ها و رژیم خودت بررسی کن. با انتخاب هر
@@ -1225,10 +1295,7 @@ export default function App() {
                     <button
                       className="text-button"
                       disabled={!entries.length || busy}
-                      onClick={() => {
-                        setMealName("");
-                        setSaveMealOpen(true);
-                      }}
+                      onClick={() => setMealDraft({ name: "", items: entries })}
                     >
                       <Plus size={16} /> ذخیرهٔ غذاهای این روز
                     </button>
@@ -1261,6 +1328,14 @@ export default function App() {
                           }
                         >
                           افزودن به این روز
+                        </button>
+                        <button
+                          className="icon-button"
+                          aria-label={`ویرایش وعده ${m.name}`}
+                          disabled={busy}
+                          onClick={() => setMealDraft(m)}
+                        >
+                          <Pencil size={16} />
                         </button>
                         <button
                           className="icon-button"
@@ -1314,12 +1389,19 @@ export default function App() {
                   <h2>
                     {fa(profile.targetWeight, 1)} <small>کیلوگرم</small>
                   </h2>
+                  {losing && (
+                    <p className="muted">
+                      {weightToLose > 0
+                        ? `${fa(weightToLose, 1)} کیلوگرم تا وزن هدف`
+                        : "به وزن هدفت رسیده‌ای"}
+                    </p>
+                  )}
                 </section>
               </div>
               <section className="card chart-card">
                 <div className="section-heading">
                   <div>
-                    <h2>داستان رشد تو</h2>
+                    <h2>روند تغییر وزن</h2>
                     <p className="muted">
                       وزن‌های ثبت‌شده و میانگین هفت ثبت آخر
                     </p>
@@ -1360,8 +1442,9 @@ export default function App() {
                 ))}
               </section>
               <div className="notice">
-                افزایش وزن تدریجی است. اگر بدون قصد وزن کم می‌کنی یا پس از چند
-                هفته تغییری نمی‌بینی، با پزشک یا متخصص تغذیه صحبت کن.
+                {weightGoalLabels[profile.weightGoal]} تدریجی است. اگر بدون قصد
+                وزن کم می‌کنی یا پس از چند هفته تغییری نمی‌بینی، با پزشک یا
+                متخصص تغذیه صحبت کن.
               </div>
             </>
           )}
@@ -1375,6 +1458,7 @@ export default function App() {
                 </p>
                 <ProfileForm
                   initial={profile}
+                  latestWeight={latestWeight}
                   onSave={async (p) => {
                     await mutate("profile", p);
                   }}
@@ -1411,11 +1495,16 @@ export default function App() {
                     هر غذا و واحد خانگی را پیش از ثبت می‌توانی تغییر بدهی.
                   </p>
                   <a
-                    href="https://www.nhs.uk/live-well/healthy-weight/managing-your-weight/healthy-ways-to-gain-weight/"
+                    href={
+                      losing
+                        ? "https://www.nhs.uk/better-health/lose-weight/"
+                        : "https://www.nhs.uk/live-well/healthy-weight/managing-your-weight/healthy-ways-to-gain-weight/"
+                    }
                     target="_blank"
                     rel="noreferrer"
                   >
-                    راهنمای افزایش وزن سالم NHS <ArrowUpLeft size={15} />
+                    راهنمای {weightGoalLabels[profile.weightGoal]} سالم NHS{" "}
+                    <ArrowUpLeft size={15} />
                   </a>
                   <p>
                     یادآوری فقط هنگام باز بودن برنامه نمایش داده می‌شود. ارسال
@@ -1435,12 +1524,8 @@ export default function App() {
       </div>
       {foodOpen && (
         <FoodDialog
-          date={date}
-          foods={allFoods}
-          favorites={data.favorites}
-          recent={data.entries}
+          {...foodPicker}
           editing={editing}
-          busy={busy}
           close={() => {
             setFoodOpen(false);
             setEditing(null);
@@ -1452,16 +1537,6 @@ export default function App() {
               setEditing(null);
             }
           }}
-          onFood={async (f) => {
-            return await mutate("food", f, "غذای شخصی ذخیره شد");
-          }}
-          onFavorite={(foodId, enabled) =>
-            mutate(
-              "favorite",
-              { foodId, enabled },
-              enabled ? "به علاقه‌مندی‌ها اضافه شد" : "از علاقه‌مندی‌ها حذف شد",
-            )
-          }
         />
       )}
       {weightOpen && (
@@ -1474,48 +1549,16 @@ export default function App() {
           }}
         />
       )}
-      {saveMealOpen && (
-        <Modal
-          title="ذخیرهٔ یک وعدهٔ همیشگی"
-          description="غذاهای این روز را به‌صورت یک مجموعه ذخیره کن تا دفعهٔ بعد راحت‌تر ثبت شوند."
-          close={() => setSaveMealOpen(false)}
-        >
-          <form
-            className="stack"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (
-                await mutate(
-                  "saveMeal",
-                  { name: mealName.trim(), items: entries },
-                  "مجموعه غذا ذخیره شد",
-                )
-              )
-                setSaveMealOpen(false);
-            }}
-          >
-            <Field label="نام مجموعه">
-              <input
-                autoFocus
-                required
-                maxLength={80}
-                value={mealName}
-                onChange={(e) => setMealName(e.target.value)}
-                placeholder="مثلاً صبحانهٔ همیشگی"
-              />
-            </Field>
-            <p className="muted">
-              {fa(entries.length)} غذا · {fa(calories)} کالری · وعده‌های ثبت‌شده
-              حفظ می‌شوند.
-            </p>
-            <button
-              className="primary full"
-              disabled={busy || !mealName.trim()}
-            >
-              ذخیرهٔ مجموعه
-            </button>
-          </form>
-        </Modal>
+      {mealDraft && (
+        <SavedMealDialog
+          initial={mealDraft}
+          picker={foodPicker}
+          close={() => setMealDraft(null)}
+          save={async (m) => {
+            if (await mutate("saveMeal", m, "مجموعه غذا ذخیره شد"))
+              setMealDraft(null);
+          }}
+        />
       )}
       {deleteOpen && (
         <Modal
@@ -1566,6 +1609,174 @@ export default function App() {
     </div>
   );
 }
+type FoodPickerProps = {
+  date: string;
+  foods: Food[];
+  favorites: string[];
+  recent: Entry[];
+  busy: boolean;
+  onFood: (f: unknown) => Promise<boolean>;
+  onFavorite: (id: string, enabled: boolean) => Promise<boolean>;
+};
+function SavedMealDialog({
+  initial,
+  picker,
+  close,
+  save,
+}: {
+  initial: MealDraft;
+  picker: FoodPickerProps;
+  close: () => void;
+  save: (meal: MealDraft) => Promise<void>;
+}) {
+  const [name, setName] = useState(initial.name);
+  const [items, setItems] = useState(() =>
+    initial.items.map((entry, key) => ({
+      key,
+      entry,
+      grams: String(entry.grams),
+    })),
+  );
+  const nextKey = useRef(initial.items.length);
+  const [picking, setPicking] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const parsed = savedMealSchema.safeParse({
+      name,
+      items: items.map(({ entry, grams }) => ({
+        ...entry,
+        grams,
+        ...entryNutrients({ ...entry, grams: Number(grams) }),
+      })),
+    });
+    if (!parsed.success) {
+      setError(
+        "مقدار هر غذا باید بین ۱ تا ۵۰۰۰ گرم و در محدودهٔ معتبر ارزش غذایی باشد.",
+      );
+      return;
+    }
+    setError("");
+    await save({ ...parsed.data, id: initial.id });
+  }
+  if (picking)
+    return (
+      <FoodDialog
+        {...picker}
+        editing={null}
+        forSavedMeal
+        close={() => setPicking(false)}
+        onSave={async (entry) => {
+          const key = nextKey.current++;
+          setItems((prev) => [
+            ...prev,
+            { key, entry, grams: String(entry.grams) },
+          ]);
+          setPicking(false);
+        }}
+      />
+    );
+  return (
+    <Modal
+      title={initial.id ? "ویرایش وعدهٔ ذخیره‌شده" : "ذخیرهٔ یک وعدهٔ همیشگی"}
+      description={
+        initial.id
+          ? "تغییرات در دفعات بعدی که این مجموعه را به دفتر غذا اضافه کنی اعمال می‌شوند."
+          : "غذاهای این روز را به‌صورت یک مجموعه ذخیره کن تا دفعهٔ بعد راحت‌تر ثبت شوند."
+      }
+      close={close}
+    >
+      <form className="stack" onSubmit={submit}>
+        <Field label="نام مجموعه">
+          <input
+            autoFocus
+            required
+            maxLength={80}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="مثلاً صبحانهٔ همیشگی"
+          />
+        </Field>
+        {items.map(({ key, entry, grams }) => (
+          <fieldset key={key} className="saved-meal-item">
+            <legend>{entry.name}</legend>
+            <div className="form-grid">
+              <Field label="مقدار (گرم)">
+                <NumInput
+                  value={grams}
+                  onChange={(value) =>
+                    setItems((prev) =>
+                      prev.map((item) =>
+                        item.key === key ? { ...item, grams: value } : item,
+                      ),
+                    )
+                  }
+                  required
+                />
+              </Field>
+              <Field label="وعده">
+                <select
+                  value={entry.meal}
+                  onChange={(e) => {
+                    const meal = e.target.value as EntryInput["meal"];
+                    setItems((prev) =>
+                      prev.map((item) =>
+                        item.key === key
+                          ? { ...item, entry: { ...item.entry, meal } }
+                          : item,
+                      ),
+                    );
+                  }}
+                >
+                  {meals.map((meal) => (
+                    <option key={meal}>{meal}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <button
+              type="button"
+              className="text-button danger"
+              aria-label={`حذف ${entry.name} از مجموعه`}
+              onClick={() =>
+                setItems((prev) => prev.filter((item) => item.key !== key))
+              }
+            >
+              <Trash2 size={15} /> حذف از مجموعه
+            </button>
+          </fieldset>
+        ))}
+        <button
+          type="button"
+          className="secondary full"
+          disabled={picker.busy || items.length >= 40}
+          onClick={() => setPicking(true)}
+        >
+          <Plus size={17} /> افزودن غذا به مجموعه
+        </button>
+        {(items.length === 0 || items.length > 40) && (
+          <p className="muted">هر مجموعه باید بین ۱ تا ۴۰ غذا داشته باشد.</p>
+        )}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button
+          className="primary full"
+          disabled={
+            picker.busy ||
+            !name.trim() ||
+            items.length === 0 ||
+            items.length > 40
+          }
+        >
+          {initial.id ? "ذخیرهٔ تغییرات مجموعه" : "ذخیرهٔ مجموعه"}
+        </button>
+      </form>
+    </Modal>
+  );
+}
 function FoodDialog({
   date,
   foods,
@@ -1577,20 +1788,17 @@ function FoodDialog({
   onSave,
   onFood,
   onFavorite,
-}: {
-  date: string;
-  foods: Food[];
-  favorites: string[];
-  recent: Entry[];
+  forSavedMeal = false,
+}: FoodPickerProps & {
   editing: Entry | null;
-  busy: boolean;
   close: () => void;
   onSave: (e: EntryInput & { id?: string }) => Promise<void>;
-  onFood: (f: unknown) => Promise<boolean>;
-  onFavorite: (id: string, enabled: boolean) => Promise<boolean>;
+  forSavedMeal?: boolean;
 }) {
   const [search, setSearch] = useState(""),
-    [filter, setFilter] = useState<"all" | "favorites" | "recent" | "personal">("all"),
+    [filter, setFilter] = useState<"all" | "favorites" | "recent" | "personal">(
+      "all",
+    ),
     [manual, setManual] = useState(false),
     [customFoodEditing, setCustomFoodEditing] = useState<Food | null>(null),
     [selected, setSelected] = useState<Food | null>(
@@ -1636,17 +1844,8 @@ function FoodDialog({
       return;
     }
     await onSave({
+      ...foodEntry(selected, grams, date, meal),
       ...(editing?.id ? { id: editing.id } : {}),
-      date,
-      meal,
-      name: selected.name,
-      foodId: selected.id === "manual" ? null : selected.id,
-      grams,
-      per100Calories: selected.calories,
-      per100Protein: selected.protein,
-      portionName: selected.portionName,
-      portionGrams: selected.portionGrams,
-      ...calc,
     });
   }
   return (
@@ -1656,9 +1855,15 @@ function FoodDialog({
           ? "ویرایش غذا"
           : customFoodEditing
             ? "ویرایش غذای شخصی"
-            : "یک قدم خوشمزه به جلو"
+            : forSavedMeal
+              ? "افزودن غذا به مجموعه"
+              : "یک قدم خوشمزه به جلو"
       }
-      description="غذایت را پیدا کن، مقدارش را بگو و به دفترت اضافه کن."
+      description={
+        forSavedMeal
+          ? "غذا و مقدار آن را برای این مجموعه انتخاب کن."
+          : "غذایت را پیدا کن، مقدارش را بگو و به دفترت اضافه کن."
+      }
       close={close}
     >
       {!selected && !manual && (
@@ -1856,7 +2061,11 @@ function FoodDialog({
           )}
           <button className="primary full" disabled={busy}>
             {busy ? <Spinner /> : <Plus size={18} />}{" "}
-            {editing?.id ? "ذخیرهٔ تغییرات" : "افزودن به دفتر غذا"}
+            {editing?.id
+              ? "ذخیرهٔ تغییرات"
+              : forSavedMeal
+                ? "افزودن به مجموعه"
+                : "افزودن به دفتر غذا"}
           </button>
           {!editing?.id && (
             <button

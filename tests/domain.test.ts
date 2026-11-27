@@ -54,7 +54,38 @@ describe("calorie estimates and validation", () => {
     expect(e.goal).toBe(Math.round(e.maintenance / 50) * 50);
   });
   it("accepts Persian decimal weight", () => {
-    expect(profileSchema.parse(profile).weight).toBe(55.5);
+    expect(profileSchema.parse(profile)).toMatchObject({
+      weight: 55.5,
+      weightGoal: "gain",
+    });
+  });
+  it("suggests a modest deficit for a weight-loss goal", () => {
+    const loss = profileSchema.parse({
+      ...profile,
+      weight: 90,
+      weightGoal: "lose",
+      targetWeight: 80,
+    });
+    expect(estimates(loss)).toMatchObject({ maintenance: 2049, goal: 1750 });
+    expect(estimates({ ...loss, age: 90 }).goal).toBe(1350);
+    expect(
+      estimates({ ...loss, age: 100, weight: 77, targetWeight: 70 }).goal,
+    ).toBe(1200);
+  });
+  it("uses maintenance when below the loss threshold or at the target", () => {
+    const loss = profileSchema.parse({
+      ...profile,
+      weight: 70,
+      weightGoal: "lose",
+      targetWeight: 65,
+    });
+    expect(estimates(loss).goal).toBe(1800);
+    expect(estimates({ ...loss, weight: 80, targetWeight: 80 }).goal).toBe(
+      1950,
+    );
+    expect(profileSchema.safeParse({ ...loss, targetWeight: 55 }).success).toBe(
+      false,
+    );
   });
   it.each([
     { age: 17 },

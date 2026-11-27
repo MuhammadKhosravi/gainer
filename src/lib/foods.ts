@@ -120,3 +120,70 @@ export const foods: Food[] = raw.map(
     source: "برآورد عمومی؛ مقدار واقعی با برند، روغن و روش پخت تغییر می‌کند.",
   }),
 );
+
+export const snackIdeas = {
+  gain: [
+    {
+      title: "یک مشت انرژی",
+      subtitle: "گردو + خرما",
+      icon: "🌰",
+      items: [
+        { food: foods[8], grams: 30 },
+        { food: foods[12], grams: 20 },
+      ],
+      color: "nuts",
+    },
+    {
+      title: "یک لیوان حالِ خوب",
+      subtitle: "شیر پرچرب + موز",
+      icon: "🥛",
+      items: [
+        { food: foods[5], grams: 240 },
+        { food: foods[11], grams: 118 },
+      ],
+      color: "milk",
+    },
+    {
+      title: "یک عصرانهٔ آشنا",
+      subtitle: "نان سنگک + پنیر",
+      icon: "🧀",
+      items: [
+        { food: foods[1], grams: 60 },
+        { food: foods[7], grams: 30 },
+      ],
+      color: "bread",
+    },
+  ],
+  lose: [
+    {
+      title: "ماست و خیار",
+      subtitle: "ماست کم‌چرب + خیار",
+      icon: "🥣",
+      items: [
+        { food: foods[91], grams: 150 },
+        { food: foods[98], grams: 100 },
+      ],
+      color: "milk",
+    },
+    {
+      title: "تخم‌مرغ و گوجه",
+      subtitle: "تخم‌مرغ آب‌پز + گوجه‌فرنگی",
+      icon: "🥚",
+      items: [
+        { food: foods[4], grams: 50 },
+        { food: foods[99], grams: 120 },
+      ],
+      color: "bread",
+    },
+    {
+      title: "سیب و نخودچی",
+      subtitle: "سیب + نخودچی",
+      icon: "🍎",
+      items: [
+        { food: foods[14], grams: 150 },
+        { food: foods[96], grams: 15 },
+      ],
+      color: "nuts",
+    },
+  ],
+};

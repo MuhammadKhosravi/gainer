@@ -1,6 +1,6 @@
 # جوانه · Javaneh
 
-A Persian-first weight-gain diary for adults: personal calorie estimates, Iranian food search, daily meal logs, weight trends, and practical snack ideas. Built with Next.js/TypeScript, PostgreSQL, Drizzle, Better Auth, Tailwind and Radix Dialog. Fonts are bundled locally.
+A Persian-first diary for adults working toward weight gain or weight loss: personal calorie estimates, Iranian food search, daily meal logs, weight trends, and practical snack ideas. Built with Next.js/TypeScript, PostgreSQL, Drizzle, Better Auth, Tailwind and Radix Dialog. Fonts are bundled locally.
 
 ## Local development
 
@@ -64,10 +64,10 @@ For Docker builds behind the managed environment's HTTPS proxy, use BuildKit wit
 
 ## Product behavior and limits
 
-- Adult BMI and Mifflin–St Jeor maintenance estimates; a 300 kcal surplus is suggested only below BMI 25. All estimates are starting points, not medical advice. Users may edit their goals. Under-18s and self-reported pregnancy/breastfeeding, unintended weight loss, or eating-disorder history are directed away from automatic onboarding.
+- Adults can choose weight gain or loss during onboarding or in settings. The app estimates maintenance using Mifflin–St Jeor. Gain estimates add 300 kcal below BMI 25. Loss estimates suggest about 300 fewer kcal while BMI is at least 25 and the user is above their target weight, with lower limits on the suggested intake. Loss targets must correspond to a BMI of at least 18.5. Users can edit their calorie goals. Under-18s and adults who report pregnancy/breastfeeding, unintended weight loss, or eating-disorder history are directed away from automatic onboarding.
 - Protein guidance is a general 1.2 g/kg reference, not a personalized medical prescription.
 - The 100-food starter catalog is deliberately labeled approximate. It is **not** an authoritative Iranian nutrition table. Dish and household portion values vary. Validate and license a proper food dataset before marketing nutritional accuracy. Personal foods can use label values per 100g, including custom portion weights.
-- Meal logs snapshot nutrient values. Subsequent catalog edits cannot rewrite past nutrition. Saved meals and yesterday's diary can be repeated; users can edit/delete the resulting entries independently.
+- Meal logs store a snapshot of nutrient values. Users can rename saved meals, add or remove foods, and change portions and meal categories for future repeats. Entries already in the diary retain their saved values and can be edited or deleted individually. Users can also repeat the previous day's diary.
 - Dates are stored as ISO calendar dates and presented in Persian/Jalali. The default day and reminder clock use Asia/Tehran. Weight trends use actual time intervals; the dotted line averages up to seven recorded measurements, not necessarily seven calendar days.
 - Meal ideas are not automatically filtered for allergies. The interface explicitly asks users to check ingredients. Preferences are private notes for now.
 - Reminder messages run **only while the app is open**; there are no push notifications, SMS, or background reminders.

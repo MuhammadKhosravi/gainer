@@ -110,6 +110,21 @@ test("authenticated data is isolated, mutations are validated, deletion cascades
   ]);
   expect((await (await b.get("/api/data")).json()).foods).toHaveLength(0);
 
+  const meal = { name: "وعدهٔ خصوصی", items: [entry] };
+  const saveMeal = (ctx: typeof a, data: typeof meal & { id?: string }) =>
+    ctx.post("/api/data", { data: { action: "saveMeal", data } });
+  expect((await saveMeal(a, meal)).ok()).toBe(true);
+  const [savedMeal] = (await (await a.get("/api/data")).json()).savedMeals;
+  expect(savedMeal.items[0].calories).toBe(208);
+  expect((await saveMeal(b, { ...meal, id: savedMeal.id })).status()).toBe(404);
+  expect(
+    (await saveMeal(a, { ...meal, id: savedMeal.id, items: [] })).status(),
+  ).toBe(400);
+  expect((await (await a.get("/api/data")).json()).savedMeals).toEqual([
+    savedMeal,
+  ]);
+  expect((await (await b.get("/api/data")).json()).savedMeals).toHaveLength(0);
+
   await b.post("/api/data", { data: { action: "deleteEntry", data: { id } } });
   expect((await (await a.get("/api/data")).json()).entries).toHaveLength(1);
   expect(

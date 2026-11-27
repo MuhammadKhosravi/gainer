@@ -58,7 +58,9 @@ export const profiles = pgTable("profiles", {
   userId: text("user_id")
     .primaryKey()
     .references(() => user.id, { onDelete: "cascade" }),
-  data: jsonb("data").$type<Profile>().notNull(),
+  data: jsonb("data")
+    .$type<Omit<Profile, "weightGoal"> & Partial<Pick<Profile, "weightGoal">>>()
+    .notNull(),
 });
 export const entries = pgTable("entries", {
   id: text("id").primaryKey(),

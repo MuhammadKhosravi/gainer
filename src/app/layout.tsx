@@ -7,7 +7,7 @@ import "@fontsource/vazirmatn/800.css";
 import "./globals.css";
 export const metadata: Metadata = {
   title: "جوانه | قدم‌های کوچک، رشد ماندگار",
-  description: "همراه فارسی شما برای ثبت غذا، هدف کالری و افزایش وزن تدریجی.",
+  description: "همراه فارسی شما برای ثبت غذا، هدف کالری و تغییر تدریجی وزن.",
 };
 export default function RootLayout({
   children,

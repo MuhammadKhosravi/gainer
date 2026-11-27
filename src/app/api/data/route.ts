@@ -11,8 +11,9 @@ import {
   entrySchema,
   foodSchema,
   profileSchema,
+  savedMealSchema,
   number,
-  nutrients,
+  entryNutrients,
 } from "@/lib/domain";
 export const dynamic = "force-dynamic";
 async function userId() {
@@ -34,9 +35,12 @@ export async function GET() {
       db.select().from(s.favorites).where(eq(s.favorites.userId, id)),
       db.select().from(s.savedMeals).where(eq(s.savedMeals.userId, id)),
     ]);
+  const profileData = profile[0]?.data;
   return NextResponse.json(
     {
-      profile: profile[0]?.data ?? null,
+      profile: profileData
+        ? { ...profileData, weightGoal: profileData.weightGoal ?? "gain" }
+        : null,
       entries: entries.map((e) => ({ id: e.id, ...e.data })),
       weights: weights.map(({ id, date, weight }) => ({ id, date, weight })),
       foods: foods.map((f) => ({
@@ -111,11 +115,7 @@ export async function POST(req: Request) {
     } else if (action === "entry") {
       const { id: entryId, ...raw } = data;
       const e = entrySchema.parse(raw);
-      const calculated = nutrients(
-        { calories: e.per100Calories, protein: e.per100Protein },
-        e.grams,
-      );
-      const values = { ...e, ...calculated };
+      const values = { ...e, ...entryNutrients(e) };
       if (entryId) {
         const changed = await db
           .update(s.entries)
@@ -209,15 +209,31 @@ export async function POST(req: Request) {
             and(eq(s.favorites.userId, id), eq(s.favorites.foodId, f.foodId)),
           );
     } else if (action === "saveMeal") {
-      const m = z
-        .object({
-          name: z.string().trim().min(1).max(80),
-          items: z.array(entrySchema).min(1).max(40),
-        })
-        .parse(data);
-      await db
-        .insert(s.savedMeals)
-        .values({ id: crypto.randomUUID(), userId: id, ...m });
+      const {
+        id: mealId,
+        name,
+        items,
+      } = savedMealSchema.extend({ id: idSchema.optional() }).parse(data);
+      const values = {
+        name,
+        items: items.map((e) => ({ ...e, ...entryNutrients(e) })),
+      };
+      if (mealId) {
+        const changed = await db
+          .update(s.savedMeals)
+          .set(values)
+          .where(and(eq(s.savedMeals.id, mealId), eq(s.savedMeals.userId, id)))
+          .returning({ id: s.savedMeals.id });
+        if (!changed.length)
+          return NextResponse.json(
+            { error: "این وعده پیدا نشد." },
+            { status: 404 },
+          );
+      } else {
+        await db
+          .insert(s.savedMeals)
+          .values({ id: crypto.randomUUID(), userId: id, ...values });
+      }
     } else if (action === "deleteMeal") {
       await db
         .delete(s.savedMeals)
@@ -241,10 +257,7 @@ export async function POST(req: Request) {
           data: {
             ...e,
             date: m.date,
-            ...nutrients(
-              { calories: e.per100Calories, protein: e.per100Protein },
-              e.grams,
-            ),
+            ...entryNutrients(e),
           },
         })),
       );

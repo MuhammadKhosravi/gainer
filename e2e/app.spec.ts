@@ -1,5 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
-async function signup(page: Page, name: string) {
+async function signup(
+  page: Page,
+  name: string,
+  goal: "gain" | "lose" = "gain",
+) {
   await page.goto("/");
   await page.getByLabel("نام شما").fill(name);
   await page
@@ -13,6 +17,12 @@ async function signup(page: Page, name: string) {
     page.getByRole("heading", { name: "برنامه‌ای به اندازهٔ خودت" }),
   ).toBeVisible();
   await page.getByLabel("نام", { exact: true }).fill(name);
+  if (goal === "lose") {
+    await page.getByLabel("هدف وزنی").selectOption("lose");
+    await page.getByLabel("وزن فعلی (کیلوگرم)").fill("۹۰");
+    await page.getByLabel("وزن هدف (کیلوگرم)").fill("۸۰");
+    await expect(page.getByLabel("هدف روزانه")).toHaveValue("1950");
+  }
   await page.getByLabel("۱۸ سال یا بیشتر").check();
   await page.getByRole("button", { name: "ساخت برنامهٔ من" }).click();
   await expect(
@@ -84,6 +94,41 @@ test("Persian diary, portions, persistence, personal foods, saved meals, weight 
   await expect(page.locator(".saved-row")).toContainText("ناهار همیشگی");
   await page.getByRole("button", { name: "افزودن به این روز" }).click();
   await expect(page.locator(".entry-row")).toHaveCount(4);
+  await page.getByRole("button", { name: "ویرایش وعده ناهار همیشگی" }).click();
+  await expect(page.getByLabel("نام مجموعه")).toHaveValue("ناهار همیشگی");
+  await page.getByLabel("نام مجموعه").fill("شام همیشگی");
+  const rice = page.getByRole("group", { name: "برنج سفید پخته" });
+  await rice.getByLabel("مقدار (گرم)").fill("۱۲۰");
+  await rice.getByLabel("وعده").selectOption("شام");
+  await page
+    .getByRole("button", { name: "حذف اسموتی خانگی از مجموعه" })
+    .click();
+  await page.getByRole("button", { name: "افزودن غذا به مجموعه" }).click();
+  await page.getByRole("textbox", { name: "جستجوی غذا" }).fill("نان سنگک");
+  await page.getByRole("button", { name: /نان سنگک.*کالری/ }).click();
+  await page
+    .getByRole("button", { name: "افزودن به مجموعه", exact: true })
+    .click();
+  await page.getByRole("button", { name: "ذخیرهٔ تغییرات مجموعه" }).click();
+  await expect(page.locator(".saved-row")).toHaveCount(1);
+  await expect(page.locator(".saved-row")).toContainText("شام همیشگی");
+  await expect(page.locator(".saved-row")).toContainText("۲۳۴");
+  await expect(page.locator(".entry-row")).toHaveCount(4);
+  await page.reload();
+  await nav(page, "دفتر غذا");
+  await page.getByRole("button", { name: "افزودن به این روز" }).click();
+  await expect(page.locator(".entry-row")).toHaveCount(6);
+  const dinner = page.locator(".meal-block").filter({
+    has: page.getByRole("button", { name: "افزودن شام", exact: true }),
+  });
+  await expect(dinner.locator(".entry-row")).toContainText("۱۵۶");
+  const riceLogs = page
+    .locator(".entry-row")
+    .filter({ hasText: "برنج سفید پخته" });
+  await expect(riceLogs.filter({ hasText: "۱۰۴" })).toHaveCount(2);
+  await expect(
+    page.locator(".entry-row").filter({ hasText: "اسموتی خانگی" }),
+  ).toHaveCount(2);
   await nav(page, "روند پیشرفت");
   await page.getByRole("button", { name: "ثبت وزن جدید" }).click();
   await page.getByLabel("وزن (کیلوگرم)", { exact: true }).fill("۵۶٫۲");
@@ -110,6 +155,7 @@ test("Persian diary, portions, persistence, personal foods, saved meals, weight 
   expect(download.suggestedFilename()).toContain("javaneh");
   await deleteAccount(page);
 });
+
 test("editing a personal food changes future logs but not diary history", async ({
   page,
 }) => {
@@ -163,9 +209,12 @@ test("editing a personal food changes future logs but not diary history", async 
   await deleteAccount(page);
 });
 
-test("mobile RTL layout and user data isolation", async ({ page, browser }) => {
+test("mobile RTL, data isolation, and the weight-loss flow", async ({
+  page,
+  browser,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await signup(page, "رضا");
+  await signup(page, "مینا", "lose");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   const sessionResponse = await page.request.get("/api/data");
   expect(sessionResponse.ok()).toBe(true);
@@ -175,8 +224,37 @@ test("mobile RTL layout and user data isolation", async ({ page, browser }) => {
   const anonymous = await other.request.get("http://localhost:3000/api/data");
   expect(anonymous.status()).toBe(401);
   await other.close();
-  await page.getByRole("button", { name: "یک مشت انرژی" }).click();
+  await expect(page.locator(".energy-card")).toContainText("کاهش وزن");
+  await expect(page.locator(".energy-details")).toContainText("۱٬۹۵۰");
+  await page.getByRole("button", { name: /ماست و خیار/ }).click();
   await expect(page.locator(".entry-row")).toHaveCount(2);
+  await expect(page.locator(".energy-details")).toContainText("۱٬۸۵۲");
+  await page.reload();
+  await expect(page.locator(".energy-card")).toContainText("کاهش وزن");
+  await nav(page, "روند پیشرفت");
+  await expect(page.locator(".progress-stats")).toContainText(
+    "۱۰ کیلوگرم تا وزن هدف",
+  );
+  await page.getByRole("button", { name: "ثبت وزن جدید" }).click();
+  await page.getByLabel("وزن (کیلوگرم)", { exact: true }).fill("۸۵");
+  await page.getByRole("button", { name: "ثبت وزن", exact: true }).click();
+  await expect(page.locator(".progress-stats")).toContainText(
+    "۵ کیلوگرم تا وزن هدف",
+  );
+  await nav(page, "تنظیمات");
+  await expect(page.getByLabel("هدف وزنی")).toHaveValue("lose");
+  await expect(
+    page.getByRole("link", { name: /راهنمای کاهش وزن سالم/ }),
+  ).toBeVisible();
+  await page.getByLabel("هدف وزنی").selectOption("gain");
+  await page.getByLabel("وزن هدف (کیلوگرم)").fill("۹۵");
+  await expect(page.getByLabel("هدف روزانه")).toHaveValue("2200");
+  await page.getByRole("button", { name: "ذخیرهٔ تنظیمات" }).click();
+  await expect(page.locator(".toast")).toContainText("ذخیره شد");
+  await nav(page, "نمای کلی");
+  await expect(page.locator(".entry-row")).toHaveCount(2);
+  await page.getByRole("button", { name: "یک مشت انرژی" }).click();
+  await expect(page.locator(".entry-row")).toHaveCount(4);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth,
   );

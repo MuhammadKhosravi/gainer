@@ -33,32 +33,60 @@ export function today() {
     day: "2-digit",
   }).format(new Date());
 }
-export const profileSchema = z.object({
-  name: z.string().trim().min(1).max(50),
-  weight: number(25, 300),
-  height: number(100, 250),
-  age: number(18, 100).refine(Number.isInteger),
-  sex: z.enum(["female", "male"]),
-  activity: z.enum(["1.2", "1.375", "1.55", "1.725"]),
-  targetWeight: number(25, 300),
-  calorieGoal: number(1000, 6000),
-  preferences: z.string().max(300),
-  reminder: z.boolean(),
-  reminderTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  safetyAcknowledged: z.literal(true),
-});
+export const profileSchema = z
+  .object({
+    name: z.string().trim().min(1).max(50),
+    weight: number(25, 300),
+    height: number(100, 250),
+    age: number(18, 100).refine(Number.isInteger),
+    sex: z.enum(["female", "male"]),
+    activity: z.enum(["1.2", "1.375", "1.55", "1.725"]),
+    weightGoal: z.enum(["gain", "lose"]).default("gain"),
+    targetWeight: number(25, 300),
+    calorieGoal: number(1000, 6000),
+    preferences: z.string().max(300),
+    reminder: z.boolean(),
+    reminderTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    safetyAcknowledged: z.literal(true),
+  })
+  .refine(
+    (p) =>
+      p.weightGoal !== "lose" || p.targetWeight / (p.height / 100) ** 2 >= 18.5,
+    {
+      path: ["targetWeight"],
+      message: "وزن هدف برای کاهش وزن باید در محدودهٔ BMI ۱۸٫۵ یا بالاتر باشد.",
+    },
+  );
 export type Profile = z.infer<typeof profileSchema>;
 export function estimates(
-  p: Pick<Profile, "weight" | "height" | "age" | "sex" | "activity">,
+  p: Pick<Profile, "weight" | "height" | "age" | "sex" | "activity"> &
+    Partial<Pick<Profile, "weightGoal" | "targetWeight">>,
 ) {
   const bmi = p.weight / (p.height / 100) ** 2;
   const bmr =
     10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === "male" ? 5 : -161);
   const maintenance = Math.round(bmr * Number(p.activity));
+  const roundGoal = (calories: number) => Math.round(calories / 50) * 50;
+  let goal = roundGoal(maintenance);
+  if (p.weightGoal === "lose") {
+    const minimumCalories = p.sex === "male" ? 1500 : 1200;
+    const target = p.targetWeight ?? 18.5 * (p.height / 100) ** 2;
+    if (
+      bmi >= 25 &&
+      target < p.weight &&
+      target / (p.height / 100) ** 2 >= 18.5
+    )
+      goal = Math.min(
+        goal,
+        Math.max(minimumCalories, roundGoal(maintenance - 300)),
+      );
+  } else if (bmi < 25) {
+    goal = roundGoal(maintenance + 300);
+  }
   return {
     bmi: Math.round(bmi * 10) / 10,
     maintenance,
-    goal: Math.round((maintenance + (bmi < 25 ? 300 : 0)) / 50) * 50,
+    goal,
     protein: Math.round(p.weight * 1.2),
   };
 }
@@ -97,6 +125,10 @@ export type Food = {
   custom?: boolean;
 };
 export type SavedMeal = { id: string; name: string; items: EntryInput[] };
+export const savedMealSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  items: z.array(entrySchema).min(1).max(40),
+});
 export function nutrients(
   food: Pick<Food, "calories" | "protein">,
   grams: number,
@@ -104,6 +136,33 @@ export function nutrients(
   return {
     calories: Math.round((food.calories * grams) / 100),
     protein: Math.round(((food.protein * grams) / 100) * 10) / 10,
+  };
+}
+export function entryNutrients(
+  entry: Pick<EntryInput, "per100Calories" | "per100Protein" | "grams">,
+) {
+  return nutrients(
+    { calories: entry.per100Calories, protein: entry.per100Protein },
+    entry.grams,
+  );
+}
+export function foodEntry(
+  food: Food,
+  grams: number,
+  date: string,
+  meal: EntryInput["meal"],
+): EntryInput {
+  return {
+    date,
+    meal,
+    name: food.name,
+    foodId: food.id === "manual" ? null : food.id,
+    grams,
+    per100Calories: food.calories,
+    per100Protein: food.protein,
+    portionName: food.portionName,
+    portionGrams: food.portionGrams,
+    ...nutrients(food, grams),
   };
 }
 export function bmiLabel(bmi: number) {
